@@ -1,0 +1,189 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id                Int           @id @default(autoincrement())
+  telegramId        String        @unique
+  username          String?
+  createdAt         DateTime      @default(now())
+  subscriptionTil   DateTime?
+  freeRequestsUsed  Int           @default(0)
+
+  // добавлены поля для упрощённой работы с сессиями
+  trialUsed         Boolean       @default(false)
+  dmAutoEnabled     Boolean       @default(false)
+
+  // стиль и онбординг
+  style             String?
+  onboardingCompleted Boolean     @default(false)
+
+  // связи
+  prompt            UserPrompt?
+  chats             Chat[]
+  logs              MessageLog[]  @relation("UserLogs")
+  payments          Payment[]
+  dmAutoConfig      DmAutoConfig?
+  dmChats           DmChat[]
+  dmReplyJobs       DmReplyJob[]
+
+  // дополнительные поля
+  isBanned          Boolean       @default(false)
+  memory            Json?
+  lastReplyAt       DateTime?
+}
+
+model UserPrompt {
+  id        Int      @id @default(autoincrement())
+  user      User     @relation(fields: [userId], references: [id])
+  userId    Int      @unique
+  text      String
+  updatedAt DateTime @default(now())
+}
+
+model Chat {
+  id          Int      @id @default(autoincrement())
+  telegramId  String
+  title       String?
+  user        User     @relation(fields: [userId], references: [id])
+  userId      Int
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+}
+
+model MessageLog {
+  id             Int      @id @default(autoincrement())
+  user           User     @relation("UserLogs", fields: [userId], references: [id])
+  userId         Int
+  chatTelegramId String
+  incomingText   String
+  replyText      String?
+  createdAt      DateTime @default(now())
+}
+
+model Payment {
+  id         Int      @id @default(autoincrement())
+  user       User     @relation(fields: [userId], references: [id])
+  userId     Int
+  amount     Int
+  currency   String   @default("RUB")
+  duration   Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  expiresAt  DateTime?
+  providerId String   @unique
+  chatId     String?
+  messageId  Int?
+  status     String   @default("pending")
+  plan       String   // trial | 7 | 30 | 180 | 365
+}
+
+model DailyStats {
+  id        Int      @id @default(autoincrement())
+  date      DateTime @unique
+  messages  Int      @default(0)
+  aiReplies Int      @default(0)
+  newUsers  Int      @default(0)
+  createdAt DateTime @default(now())
+}
+
+model ChatSettings {
+  id             Int      @id @default(autoincrement())
+  telegramChatId String   @unique
+  userTelegramId String
+  enabled        Boolean  @default(true)
+  createdAt      DateTime @default(now())
+}
+
+model ChatLink {
+  id              Int      @id @default(autoincrement())
+  telegramChatId  String
+  title           String?
+  type            String?   // private/group/supergroup
+  userTelegramId  String
+  enabled         Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  @@unique([telegramChatId, userTelegramId])
+}
+
+// ==========================
+// DM Auto-Reply (личные чаты)
+// ==========================
+
+enum DmReplyStatus {
+  pending
+  sent
+  cancelled
+  failed
+}
+
+model DmAutoConfig {
+  userTelegramId    String  @id
+  user              User    @relation(fields: [userTelegramId], references: [telegramId], onDelete: Cascade)
+
+  enabled           Boolean @default(false)
+  delayMinSec       Int     @default(15)
+  delayMaxSec       Int     @default(30)
+  maxDialogs        Int     @default(5)
+  activeWindowHours Int     @default(12)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model DmChat {
+  id             Int     @id @default(autoincrement())
+
+  /// Владелец (ссылка на User.telegramId)
+  userTelegramId String
+  user           User    @relation(fields: [userTelegramId], references: [telegramId], onDelete: Cascade)
+
+  /// chat.id личного диалога (1-to-1)
+  peerChatId     String
+
+  title          String?
+  enabled        Boolean @default(false)
+
+  lastSeenAt     DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([userTelegramId, peerChatId])
+  @@index([userTelegramId])
+}
+
+model DmReplyJob {
+  id               Int     @id @default(autoincrement())
+
+  /// Владелец (ссылка на User.telegramId)
+  userTelegramId   String
+  user             User    @relation(fields: [userTelegramId], references: [telegramId], onDelete: Cascade)
+
+  /// peer chat
+  peerChatId       String
+
+  /// message_id входящего сообщения, чтобы не отвечать дважды
+  incomingMessageId String
+  incomingText      String
+
+  /// Когда нужно отправить ответ
+  runAt            DateTime
+
+  status           DmReplyStatus @default(pending)
+  cancelReason     String?
+
+  /// Чтобы сохранить/переиспользовать сгенерированный ответ (не обязательно)
+  aiReply          String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, runAt])
+  @@index([userTelegramId, peerChatId])
+  @@unique([userTelegramId, peerChatId, incomingMessageId])
+}
